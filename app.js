@@ -175,8 +175,8 @@ function mapRowFromDb(row) {
     amount: Number(row.amount) || 0,
     date: String(row.expense_date || "").slice(0, 10),
     category: row.category || "Other",
-    payment: row.payment_method || "Other",
-    notes: row.nots || "",
+    payment: row.payment_method ?? row.payment ?? "Other",
+    notes: row.notes ?? row.nots ?? "",
     created_at: row.created_at || "",
   };
 }
@@ -188,7 +188,7 @@ function buildDbPayload(item) {
     category: item.category,
     payment_method: item.payment || "Other",
     expense_date: item.date,
-    nots: item.notes || "",
+    notes: item.notes || "",
   };
   if (currentUser) {
     payload.user_id = currentUser.id;
@@ -203,6 +203,7 @@ function handleSupabaseError(error, actionLabel) {
     code === "42501" ||
     code === "23502" ||
     /row-level security|permission|jwt|auth|user_id/i.test(msg);
+  const missingColMatch = msg.match(/Could not find the '([^']+)' column/i);
 
   setSyncStatus("error", "Sync Error");
 
@@ -210,6 +211,11 @@ function handleSupabaseError(error, actionLabel) {
     authPanel.hidden = false;
     showDbAlert(
       `Supabase blocked ${actionLabel}: "${msg}". Sign in below (if RLS is enabled) or disable RLS / allow public access on your 'expenses' table in Supabase.`
+    );
+  } else if (missingColMatch) {
+    const colName = missingColMatch[1];
+    showDbAlert(
+      `Missing column '${colName}' in Supabase 'expenses' table. Run in Supabase SQL Editor: ALTER TABLE public.expenses ADD COLUMN IF NOT EXISTS ${colName} text;`
     );
   } else {
     showDbAlert(`Supabase error during ${actionLabel}: ${msg}`);
