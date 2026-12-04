@@ -107,19 +107,32 @@
               </div>
             </div>
 
-            <div class="field">
-              <label for="expense-category">Category</label>
-              <select id="expense-category" required>
-                <option value="Food & Dining">Food &amp; Dining</option>
-                <option value="Groceries">Groceries</option>
-                <option value="Transport">Transport</option>
-                <option value="Bills & Utilities">Bills &amp; Utilities</option>
-                <option value="Rent & Housing">Rent &amp; Housing</option>
-                <option value="Shopping">Shopping</option>
-                <option value="Health & Medical">Health &amp; Medical</option>
-                <option value="Entertainment">Entertainment</option>
-                <option value="Other">Other</option>
-              </select>
+            <div class="field-row">
+              <div class="field">
+                <label for="expense-category">Category</label>
+                <select id="expense-category" required>
+                  <option value="Food & Dining">Food &amp; Dining</option>
+                  <option value="Groceries">Groceries</option>
+                  <option value="Transport">Transport</option>
+                  <option value="Bills & Utilities">Bills &amp; Utilities</option>
+                  <option value="Rent & Housing">Rent &amp; Housing</option>
+                  <option value="Shopping">Shopping</option>
+                  <option value="Health & Medical">Health &amp; Medical</option>
+                  <option value="Entertainment">Entertainment</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label for="expense-payment">Payment Method</label>
+                <select id="expense-payment" required>
+                  <option value="UPI">UPI</option>
+                  <option value="Cash">Cash</option>
+                  <option value="Card">Card</option>
+                  <option value="Bank Transfer">Bank Transfer</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
             </div>
 
             <div class="field">
@@ -190,6 +203,17 @@
                 <option value="Other">Other</option>
               </select>
             </label>
+            <label class="inline-field">
+              <span>Payment</span>
+              <select id="filter-payment" aria-label="Filter by payment method">
+                <option value="all">All Methods</option>
+                <option value="UPI">UPI</option>
+                <option value="Cash">Cash</option>
+                <option value="Card">Card</option>
+                <option value="Bank Transfer">Bank Transfer</option>
+                <option value="Other">Other</option>
+              </select>
+            </label>
             <label class="inline-field search-field">
               <span>Search</span>
               <input id="filter-search" type="search" placeholder="Search expenses...">
@@ -248,6 +272,7 @@
                   <th>Date</th>
                   <th>Expense</th>
                   <th>Category</th>
+                  <th>Payment</th>
                   <th class="num">Amount</th>
                   <th class="actions-col">Actions</th>
                 </tr>
