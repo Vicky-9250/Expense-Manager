@@ -1,4 +1,8 @@
-const STORAGE_KEY = "expense-tracker-records";
+const SUPABASE_URL = "https://yyafskqpmbocgfdivhlp.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_N_vbgNERz2L_GvHyezAddQ_-tPNa3oe";
+const EXPENSES_TABLE = "expenses";
+
+const CACHE_KEY = "expense-tracker-records-cache";
 const CURRENCY_KEY = "expense-tracker-currency";
 
 const VALID_CATEGORIES = [
@@ -13,8 +17,25 @@ const VALID_CATEGORIES = [
   "Other",
 ];
 
-const VALID_PAYMENTS = ["UPI", "Cash", "Card", "Bank Transfer", "Other"];
-const EXPORT_HEADERS = ["Date", "Expense", "Category", "Payment Method", "Amount", "Notes"];
+const EXPORT_HEADERS = ["Date", "Expense", "Category", "Amount", "Notes"];
+
+const syncStatusEl = document.getElementById("sync-status");
+const dbAlertEl = document.getElementById("db-alert");
+const refreshBtn = document.getElementById("refresh-btn");
+
+const authToggleBtn = document.getElementById("auth-toggle-btn");
+const authPanel = document.getElementById("auth-panel");
+const authCloseBtn = document.getElementById("auth-close-btn");
+const authUserInfoEl = document.getElementById("auth-user-info");
+const authForm = document.getElementById("auth-form");
+const authEmailInput = document.getElementById("auth-email");
+const authPasswordInput = document.getElementById("auth-password");
+const signInBtn = document.getElementById("sign-in-btn");
+const signUpBtn = document.getElementById("sign-up-btn");
+const authSignedInEl = document.getElementById("auth-signed-in");
+const signedInEmailEl = document.getElementById("signed-in-email");
+const signOutBtn = document.getElementById("sign-out-btn");
+const authMessageEl = document.getElementById("auth-message");
 
 const form = document.getElementById("expense-form");
 const formHeading = document.getElementById("form-heading");
@@ -25,7 +46,6 @@ const titleInput = document.getElementById("expense-title");
 const amountInput = document.getElementById("expense-amount");
 const dateInput = document.getElementById("expense-date");
 const categorySelect = document.getElementById("expense-category");
-const paymentSelect = document.getElementById("expense-payment");
 const notesInput = document.getElementById("expense-notes");
 
 const currencySelect = document.getElementById("currency-select");
@@ -55,8 +75,14 @@ const tbodyEl = document.getElementById("expense-tbody");
 const recordsCountEl = document.getElementById("records-count");
 const emptyRecordsEl = document.getElementById("empty-records");
 
-let expenses = loadExpenses();
+const supabaseClient =
+  typeof window !== "undefined" && window.supabase
+    ? window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY)
+    : null;
+
+let expenses = loadCachedExpenses();
 let currency = loadCurrency();
+let currentUser = null;
 let showAllMonths = false;
 let editingId = null;
 
@@ -72,16 +98,9 @@ function currentMonthISO() {
   return todayISO().slice(0, 7);
 }
 
-function createId() {
-  if (typeof crypto !== "undefined" && crypto.randomUUID) {
-    return crypto.randomUUID();
-  }
-  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
-
-function loadExpenses() {
+function loadCachedExpenses() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(CACHE_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed : [];
   } catch {
@@ -89,12 +108,123 @@ function loadExpenses() {
   }
 }
 
-function saveExpenses() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(expenses));
+function saveCachedExpenses() {
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify(expenses));
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 function loadCurrency() {
   return localStorage.getItem(CURRENCY_KEY) || "₹";
+}
+
+function setSyncStatus(state, label) {
+  syncStatusEl.className = `sync-pill ${state}`;
+  syncStatusEl.textContent = label;
+}
+
+function showDbAlert(message) {
+  if (!message) {
+    dbAlertEl.hidden = true;
+    dbAlertEl.textContent = "";
+    return;
+  }
+  dbAlertEl.hidden = false;
+  dbAlertEl.textContent = message;
+}
+
+function showStatusBox(el, type, message, details = []) {
+  el.hidden = false;
+  el.className = `import-status ${type}`;
+  el.innerHTML = "";
+
+  const text = document.createElement("div");
+  text.textContent = message;
+  el.appendChild(text);
+
+  if (details.length > 0) {
+    const list = document.createElement("ul");
+    details.slice(0, 5).forEach((detail) => {
+      const li = document.createElement("li");
+      li.textContent = detail;
+      list.appendChild(li);
+    });
+    if (details.length > 5) {
+      const more = document.createElement("li");
+      more.textContent = `...and ${details.length - 5} more skipped row(s).`;
+      list.appendChild(more);
+    }
+    el.appendChild(list);
+  }
+}
+
+function showImportStatus(type, message, details = []) {
+  showStatusBox(importStatusEl, type, message, details);
+}
+
+function mapRowFromDb(row) {
+  return {
+    id: row.id,
+    user_id: row.user_id ?? null,
+    title: row.title || "",
+    amount: Number(row.amount) || 0,
+    date: String(row.expense_date || "").slice(0, 10),
+    category: row.category || "Other",
+    notes: row.nots || "",
+    created_at: row.created_at || "",
+  };
+}
+
+function buildDbPayload(item) {
+  const payload = {
+    title: item.title,
+    amount: item.amount,
+    category: item.category,
+    expense_date: item.date,
+    nots: item.notes || "",
+  };
+  if (currentUser) {
+    payload.user_id = currentUser.id;
+  }
+  return payload;
+}
+
+function handleSupabaseError(error, actionLabel) {
+  const msg = error?.message || "Unknown database error.";
+  const code = error?.code || "";
+  const isAuthOrRls =
+    code === "42501" ||
+    code === "23502" ||
+    /row-level security|permission|jwt|auth|user_id/i.test(msg);
+
+  setSyncStatus("error", "Sync Error");
+
+  if (isAuthOrRls && !currentUser) {
+    authPanel.hidden = false;
+    showDbAlert(
+      `Supabase blocked ${actionLabel}: "${msg}". Sign in below (if RLS is enabled) or disable RLS / allow public access on your 'expenses' table in Supabase.`
+    );
+  } else {
+    showDbAlert(`Supabase error during ${actionLabel}: ${msg}`);
+  }
+}
+
+function updateAuthUI() {
+  if (currentUser) {
+    authForm.hidden = true;
+    authSignedInEl.hidden = false;
+    signedInEmailEl.textContent = `Signed in as ${currentUser.email}`;
+    authUserInfoEl.textContent = "Your entries are linked to your Supabase account.";
+    authToggleBtn.textContent = "Account (Signed In)";
+  } else {
+    authForm.hidden = false;
+    authSignedInEl.hidden = true;
+    signedInEmailEl.textContent = "";
+    authUserInfoEl.textContent = "Sign in if your table uses Row Level Security (RLS).";
+    authToggleBtn.textContent = "Account";
+  }
 }
 
 function formatMoney(value) {
@@ -111,13 +241,21 @@ function formatMonthLabel(monthKey) {
   return date.toLocaleDateString(undefined, { month: "short", year: "numeric" });
 }
 
+function getSortedExpenses(list) {
+  return [...list].sort((a, b) => {
+    const dateCmp = b.date.localeCompare(a.date);
+    if (dateCmp !== 0) return dateCmp;
+    return String(b.created_at || "").localeCompare(String(a.created_at || ""));
+  });
+}
+
 function getFilteredExpenses() {
   const selectedMonth = filterMonthInput.value;
   const selectedCategory = filterCategorySelect.value;
   const query = filterSearchInput.value.trim().toLowerCase();
 
-  return expenses
-    .filter((item) => {
+  return getSortedExpenses(
+    expenses.filter((item) => {
       if (!showAllMonths && selectedMonth && !item.date.startsWith(selectedMonth)) {
         return false;
       }
@@ -125,12 +263,12 @@ function getFilteredExpenses() {
         return false;
       }
       if (query) {
-        const haystack = `${item.title} ${item.category} ${item.payment} ${item.notes || ""}`.toLowerCase();
+        const haystack = `${item.title} ${item.category} ${item.notes || ""}`.toLowerCase();
         if (!haystack.includes(query)) return false;
       }
       return true;
     })
-    .sort((a, b) => b.date.localeCompare(a.date));
+  );
 }
 
 function resetForm() {
@@ -147,8 +285,9 @@ function startEdit(expense) {
   titleInput.value = expense.title;
   amountInput.value = expense.amount;
   dateInput.value = expense.date;
-  categorySelect.value = expense.category;
-  paymentSelect.value = expense.payment;
+  categorySelect.value = VALID_CATEGORIES.includes(expense.category)
+    ? expense.category
+    : "Other";
   notesInput.value = expense.notes || "";
 
   formHeading.textContent = "Edit Expense";
@@ -157,12 +296,53 @@ function startEdit(expense) {
   titleInput.focus();
 }
 
-function deleteExpense(id) {
+async function fetchExpensesFromSupabase() {
+  if (!supabaseClient) {
+    setSyncStatus("error", "Supabase SDK Offline");
+    showDbAlert("Could not load Supabase client library. Check your internet connection.");
+    return;
+  }
+
+  setSyncStatus("loading", "Syncing...");
+  const { data, error } = await supabaseClient
+    .from(EXPENSES_TABLE)
+    .select("*")
+    .order("expense_date", { ascending: false })
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    handleSupabaseError(error, "loading expenses");
+    return;
+  }
+
+  expenses = (data || []).map(mapRowFromDb);
+  saveCachedExpenses();
+  showDbAlert("");
+  setSyncStatus("online", "Online · Supabase");
+  render();
+}
+
+async function deleteExpense(id) {
+  if (!supabaseClient) return;
+
+  setSyncStatus("loading", "Deleting...");
+  const { error } = await supabaseClient
+    .from(EXPENSES_TABLE)
+    .delete()
+    .eq("id", id);
+
+  if (error) {
+    handleSupabaseError(error, "deleting expense");
+    return;
+  }
+
   expenses = expenses.filter((item) => item.id !== id);
   if (editingId === id) {
     resetForm();
   }
-  saveExpenses();
+  saveCachedExpenses();
+  showDbAlert("");
+  setSyncStatus("online", "Online · Supabase");
   render();
 }
 
@@ -258,6 +438,7 @@ function renderMonthlyOverview() {
   const byMonth = new Map();
   expenses.forEach((item) => {
     const monthKey = item.date.slice(0, 7);
+    if (!monthKey) return;
     const current = byMonth.get(monthKey) || { total: 0, count: 0 };
     current.total += item.amount;
     current.count += 1;
@@ -307,9 +488,6 @@ function renderTable(filtered) {
     badge.textContent = expense.category;
     categoryTd.appendChild(badge);
 
-    const paymentTd = document.createElement("td");
-    paymentTd.textContent = expense.payment;
-
     const amountTd = document.createElement("td");
     amountTd.className = "num";
     amountTd.textContent = formatMoney(expense.amount);
@@ -330,7 +508,7 @@ function renderTable(filtered) {
     deleteBtn.addEventListener("click", () => deleteExpense(expense.id));
 
     actionsTd.append(editBtn, deleteBtn);
-    tr.append(dateTd, titleTd, categoryTd, paymentTd, amountTd, actionsTd);
+    tr.append(dateTd, titleTd, categoryTd, amountTd, actionsTd);
     tbodyEl.appendChild(tr);
   });
 }
@@ -352,7 +530,6 @@ function buildExportRows(records) {
     item.date,
     item.title,
     item.category,
-    item.payment,
     Number(item.amount.toFixed(2)),
     item.notes || "",
   ]);
@@ -386,9 +563,8 @@ function exportCsv() {
     row[0],
     row[1],
     row[2],
-    row[3],
-    row[4].toFixed(2),
-    row[5],
+    row[3].toFixed(2),
+    row[4],
   ]);
 
   const csvContent = [EXPORT_HEADERS, ...rows]
@@ -417,7 +593,6 @@ function exportExcel() {
     { wch: 13 },
     { wch: 28 },
     { wch: 20 },
-    { wch: 16 },
     { wch: 12 },
     { wch: 30 },
   ];
@@ -429,14 +604,7 @@ function exportExcel() {
 
 function downloadExcelTemplate() {
   if (typeof XLSX === "undefined") {
-    const sampleRow = [
-      todayISO(),
-      "Groceries",
-      "Groceries",
-      "UPI",
-      "450.00",
-      "Weekly vegetables",
-    ];
+    const sampleRow = [todayISO(), "Groceries", "Groceries", "450.00", "Weekly vegetables"];
     const csvContent = [EXPORT_HEADERS, sampleRow]
       .map((row) => row.map(escapeCsvCell).join(","))
       .join("\n");
@@ -456,7 +624,6 @@ function downloadExcelTemplate() {
     { wch: 14 },
     { wch: 28 },
     { wch: 20 },
-    { wch: 18 },
     { wch: 12 },
     { wch: 30 },
   ];
@@ -466,27 +633,23 @@ function downloadExcelTemplate() {
     ["How to Fill Your Expense Sheet"],
     ["1. Enter your expenses starting on row 2 of the 'Expenses' sheet."],
     ["2. Required columns: Date (YYYY-MM-DD or Excel date), Expense, Amount (> 0)."],
-    ["3. Optional columns: Category, Payment Method, Notes."],
+    ["3. Optional columns: Category, Notes."],
     ["4. Save the file and upload it using 'Upload Filled Excel'."],
     [],
     ["Example Rows (for reference only):"],
     EXPORT_HEADERS,
-    [today, "Monthly Groceries", "Groceries", "UPI", 1250, "Supermarket"],
-    [today, "Metro Card Recharge", "Transport", "Card", 500, ""],
+    [today, "Monthly Groceries", "Groceries", 1250, "Supermarket"],
+    [today, "Metro Card Recharge", "Transport", 500, ""],
     [],
-    ["Valid Categories", "Valid Payment Methods"],
-    ...Array.from(
-      { length: Math.max(VALID_CATEGORIES.length, VALID_PAYMENTS.length) },
-      (_, idx) => [VALID_CATEGORIES[idx] || "", VALID_PAYMENTS[idx] || ""]
-    ),
+    ["Valid Categories"],
+    ...VALID_CATEGORIES.map((category) => [category]),
   ];
 
   const guideSheet = XLSX.utils.aoa_to_sheet(guideRows);
   guideSheet["!cols"] = [
     { wch: 22 },
-    { wch: 24 },
+    { wch: 26 },
     { wch: 20 },
-    { wch: 18 },
     { wch: 12 },
     { wch: 24 },
   ];
@@ -500,31 +663,6 @@ function downloadExcelTemplate() {
     "success",
     "Downloaded expense-template.xlsx. Fill your entries in the 'Expenses' sheet and upload it back."
   );
-}
-
-function showImportStatus(type, message, details = []) {
-  importStatusEl.hidden = false;
-  importStatusEl.className = `import-status ${type}`;
-  importStatusEl.innerHTML = "";
-
-  const text = document.createElement("div");
-  text.textContent = message;
-  importStatusEl.appendChild(text);
-
-  if (details.length > 0) {
-    const list = document.createElement("ul");
-    details.slice(0, 5).forEach((detail) => {
-      const li = document.createElement("li");
-      li.textContent = detail;
-      list.appendChild(li);
-    });
-    if (details.length > 5) {
-      const more = document.createElement("li");
-      more.textContent = `...and ${details.length - 5} more skipped row(s).`;
-      list.appendChild(more);
-    }
-    importStatusEl.appendChild(list);
-  }
 }
 
 function isValidCalendarDate(year, month, day) {
@@ -613,8 +751,8 @@ function matchOption(raw, validOptions, fallback) {
   const exact = validOptions.find((opt) => opt.toLowerCase() === value);
   if (exact) return exact;
 
-  const partial = validOptions.find((opt) =>
-    opt.toLowerCase().includes(value) || value.includes(opt.toLowerCase())
+  const partial = validOptions.find(
+    (opt) => opt.toLowerCase().includes(value) || value.includes(opt.toLowerCase())
   );
   return partial || fallback;
 }
@@ -670,16 +808,13 @@ function findHeaderRow(rows) {
   for (let idx = 0; idx < Math.min(rows.length, 10); idx += 1) {
     const normalized = rows[idx].map((cell) => String(cell ?? "").trim().toLowerCase());
     const colMap = {
-      date: normalized.findIndex((h) => h === "date"),
+      date: normalized.findIndex((h) => ["date", "expense_date", "expense date"].includes(h)),
       title: normalized.findIndex((h) =>
         ["expense", "title", "name", "item", "description", "expense name"].includes(h)
       ),
       category: normalized.findIndex((h) => h === "category"),
-      payment: normalized.findIndex((h) =>
-        ["payment method", "payment", "mode", "paid via"].includes(h)
-      ),
       amount: normalized.findIndex((h) => ["amount", "price", "cost", "total"].includes(h)),
-      notes: normalized.findIndex((h) => ["notes", "note", "remarks"].includes(h)),
+      notes: normalized.findIndex((h) => ["notes", "note", "nots", "remarks"].includes(h)),
     };
 
     if (colMap.date !== -1 && colMap.title !== -1 && colMap.amount !== -1) {
@@ -706,7 +841,12 @@ function setMonthViewAfterImport(imported) {
   filterSearchInput.value = "";
 }
 
-function importRows(rows) {
+async function importRows(rows) {
+  if (!supabaseClient) {
+    showImportStatus("error", "Supabase client is not loaded.");
+    return;
+  }
+
   const headerInfo = findHeaderRow(rows);
   if (!headerInfo) {
     showImportStatus(
@@ -717,7 +857,7 @@ function importRows(rows) {
   }
 
   const { headerIndex, colMap } = headerInfo;
-  const imported = [];
+  const parsedRows = [];
   const skipped = [];
 
   for (let i = headerIndex + 1; i < rows.length; i += 1) {
@@ -726,13 +866,9 @@ function importRows(rows) {
     if (!hasContent) continue;
 
     const excelRowNum = i + 1;
-    const rawDate = row[colMap.date];
-    const rawTitle = row[colMap.title];
-    const rawAmount = row[colMap.amount];
-
-    const date = normalizeDate(rawDate);
-    const title = String(rawTitle ?? "").trim().slice(0, 120);
-    const amount = normalizeAmount(rawAmount);
+    const date = normalizeDate(row[colMap.date]);
+    const title = String(row[colMap.title] ?? "").trim().slice(0, 120);
+    const amount = normalizeAmount(row[colMap.amount]);
 
     if (!date) {
       skipped.push(`Row ${excelRowNum}: invalid or missing Date`);
@@ -752,48 +888,51 @@ function importRows(rows) {
       VALID_CATEGORIES,
       "Other"
     );
-    const payment = matchOption(
-      colMap.payment !== -1 ? row[colMap.payment] : "",
-      VALID_PAYMENTS,
-      "Other"
-    );
     const notes =
       colMap.notes !== -1 ? String(row[colMap.notes] ?? "").trim().slice(0, 250) : "";
 
-    imported.push({
-      id: createId(),
-      title,
-      amount,
-      date,
-      category,
-      payment,
-      notes,
-    });
+    parsedRows.push({ title, amount, date, category, notes });
   }
 
-  if (imported.length === 0) {
-    showImportStatus(
-      "error",
-      "No valid expense rows found in the uploaded file.",
-      skipped
-    );
+  if (parsedRows.length === 0) {
+    showImportStatus("error", "No valid expense rows found in the uploaded file.", skipped);
     return;
   }
 
-  expenses = [...imported.reverse(), ...expenses];
-  saveExpenses();
-  setMonthViewAfterImport(imported);
-  render();
+  uploadExcelBtn.disabled = true;
+  uploadExcelBtn.textContent = "Uploading to Supabase...";
+  setSyncStatus("loading", "Uploading...");
 
-  const summary = `Imported ${imported.length} ${imported.length === 1 ? "expense" : "expenses"}!`;
-  if (skipped.length > 0) {
-    showImportStatus(
-      "warning",
-      `${summary} (${skipped.length} skipped)`,
-      skipped
-    );
-  } else {
-    showImportStatus("success", summary);
+  try {
+    const payloads = parsedRows.map(buildDbPayload);
+    const { data, error } = await supabaseClient
+      .from(EXPENSES_TABLE)
+      .insert(payloads)
+      .select();
+
+    if (error) {
+      handleSupabaseError(error, "uploading Excel expenses");
+      showImportStatus("error", `Upload failed: ${error.message}`);
+      return;
+    }
+
+    const inserted = (data || []).map(mapRowFromDb);
+    expenses = [...inserted, ...expenses];
+    saveCachedExpenses();
+    setMonthViewAfterImport(inserted);
+    showDbAlert("");
+    setSyncStatus("online", "Online · Supabase");
+    render();
+
+    const summary = `Uploaded ${inserted.length} ${inserted.length === 1 ? "expense" : "expenses"} to Supabase!`;
+    if (skipped.length > 0) {
+      showImportStatus("warning", `${summary} (${skipped.length} skipped)`, skipped);
+    } else {
+      showImportStatus("success", summary);
+    }
+  } finally {
+    uploadExcelBtn.disabled = false;
+    uploadExcelBtn.textContent = "Upload Filled Excel (.xlsx / .csv)";
   }
 }
 
@@ -817,10 +956,10 @@ async function handleExcelUpload(event) {
         header: 1,
         defval: "",
       });
-      importRows(rows);
+      await importRows(rows);
     } else if (isCsv) {
       const text = await file.text();
-      importRows(parseCsvText(text));
+      await importRows(parseCsvText(text));
     } else {
       showImportStatus(
         "error",
@@ -835,46 +974,141 @@ async function handleExcelUpload(event) {
   }
 }
 
-form.addEventListener("submit", (event) => {
+form.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (!supabaseClient) return;
+
   const title = titleInput.value.trim();
   const amount = Number.parseFloat(amountInput.value);
   const date = dateInput.value;
   const category = categorySelect.value;
-  const payment = paymentSelect.value;
   const notes = notesInput.value.trim();
 
   if (!title || !date || !Number.isFinite(amount) || amount <= 0) {
     return;
   }
 
-  if (editingId) {
-    expenses = expenses.map((item) =>
-      item.id === editingId
-        ? { ...item, title, amount, date, category, payment, notes }
-        : item
-    );
-  } else {
-    expenses.unshift({
-      id: createId(),
-      title,
-      amount,
-      date,
-      category,
-      payment,
-      notes,
+  submitBtn.disabled = true;
+  const prevLabel = submitBtn.textContent;
+  submitBtn.textContent = editingId ? "Updating..." : "Saving...";
+  setSyncStatus("loading", "Saving...");
+
+  try {
+    const payload = buildDbPayload({ title, amount, date, category, notes });
+
+    if (editingId) {
+      const { data, error } = await supabaseClient
+        .from(EXPENSES_TABLE)
+        .update(payload)
+        .eq("id", editingId)
+        .select()
+        .single();
+
+      if (error) {
+        handleSupabaseError(error, "updating expense");
+        return;
+      }
+
+      const updated = mapRowFromDb(data);
+      expenses = expenses.map((item) => (item.id === editingId ? updated : item));
+    } else {
+      const { data, error } = await supabaseClient
+        .from(EXPENSES_TABLE)
+        .insert([payload])
+        .select()
+        .single();
+
+      if (error) {
+        handleSupabaseError(error, "saving expense");
+        return;
+      }
+
+      expenses.unshift(mapRowFromDb(data));
+    }
+
+    saveCachedExpenses();
+    if (!showAllMonths) {
+      filterMonthInput.value = date.slice(0, 7);
+    }
+    showDbAlert("");
+    setSyncStatus("online", "Online · Supabase");
+    resetForm();
+    render();
+  } finally {
+    submitBtn.disabled = false;
+    if (submitBtn.textContent === "Saving..." || submitBtn.textContent === "Updating...") {
+      submitBtn.textContent = prevLabel;
+    }
+  }
+});
+
+authToggleBtn.addEventListener("click", () => {
+  authPanel.hidden = !authPanel.hidden;
+});
+
+authCloseBtn.addEventListener("click", () => {
+  authPanel.hidden = true;
+});
+
+authForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!supabaseClient) return;
+
+  signInBtn.disabled = true;
+  try {
+    const { error } = await supabaseClient.auth.signInWithPassword({
+      email: authEmailInput.value.trim(),
+      password: authPasswordInput.value,
     });
+    if (error) {
+      showStatusBox(authMessageEl, "error", error.message);
+      return;
+    }
+    authMessageEl.hidden = true;
+    authPanel.hidden = true;
+  } finally {
+    signInBtn.disabled = false;
+  }
+});
+
+signUpBtn.addEventListener("click", async () => {
+  if (!supabaseClient) return;
+  const email = authEmailInput.value.trim();
+  const password = authPasswordInput.value;
+  if (!email || password.length < 6) {
+    showStatusBox(authMessageEl, "warning", "Enter a valid email and a password (6+ characters).");
+    return;
   }
 
-  saveExpenses();
-  if (!showAllMonths) {
-    filterMonthInput.value = date.slice(0, 7);
+  signUpBtn.disabled = true;
+  try {
+    const { data, error } = await supabaseClient.auth.signUp({ email, password });
+    if (error) {
+      showStatusBox(authMessageEl, "error", error.message);
+      return;
+    }
+    if (data?.session) {
+      showStatusBox(authMessageEl, "success", "Account created and signed in!");
+    } else {
+      showStatusBox(
+        authMessageEl,
+        "success",
+        "Account created! Check your email to confirm (if confirmation is enabled in Supabase), then sign in."
+      );
+    }
+  } finally {
+    signUpBtn.disabled = false;
   }
-  resetForm();
-  render();
+});
+
+signOutBtn.addEventListener("click", async () => {
+  if (!supabaseClient) return;
+  await supabaseClient.auth.signOut();
+  authMessageEl.hidden = true;
 });
 
 cancelEditBtn.addEventListener("click", resetForm);
+refreshBtn.addEventListener("click", fetchExpensesFromSupabase);
 
 currencySelect.value = currency;
 currencySelect.addEventListener("change", () => {
@@ -887,6 +1121,7 @@ filterMonthInput.value = currentMonthISO();
 filterMonthInput.addEventListener("change", () => {
   showAllMonths = false;
   toggleAllMonthsBtn.classList.remove("active");
+  filterMonthInput.disabled = false;
   render();
 });
 
@@ -905,5 +1140,28 @@ downloadTemplateBtn.addEventListener("click", downloadExcelTemplate);
 uploadExcelBtn.addEventListener("click", () => excelFileInput.click());
 excelFileInput.addEventListener("change", handleExcelUpload);
 
-dateInput.value = todayISO();
-render();
+async function initApp() {
+  dateInput.value = todayISO();
+  render();
+
+  if (!supabaseClient) {
+    setSyncStatus("error", "Supabase Offline");
+    showDbAlert("Could not load Supabase JS library. Check your internet connection.");
+    return;
+  }
+
+  const { data } = await supabaseClient.auth.getSession();
+  currentUser = data?.session?.user || null;
+  updateAuthUI();
+
+  supabaseClient.auth.onAuthStateChange((event, session) => {
+    if (event === "INITIAL_SESSION") return;
+    currentUser = session?.user || null;
+    updateAuthUI();
+    fetchExpensesFromSupabase();
+  });
+
+  await fetchExpensesFromSupabase();
+}
+
+initApp();
