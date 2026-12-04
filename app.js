@@ -17,7 +17,8 @@ const VALID_CATEGORIES = [
   "Other",
 ];
 
-const EXPORT_HEADERS = ["Date", "Expense", "Category", "Amount", "Notes"];
+const VALID_PAYMENTS = ["UPI", "Cash", "Card", "Bank Transfer", "Other"];
+const EXPORT_HEADERS = ["Date", "Expense", "Category", "Payment Method", "Amount", "Notes"];
 
 const syncStatusEl = document.getElementById("sync-status");
 const dbAlertEl = document.getElementById("db-alert");
@@ -46,6 +47,7 @@ const titleInput = document.getElementById("expense-title");
 const amountInput = document.getElementById("expense-amount");
 const dateInput = document.getElementById("expense-date");
 const categorySelect = document.getElementById("expense-category");
+const paymentSelect = document.getElementById("expense-payment");
 const notesInput = document.getElementById("expense-notes");
 
 const currencySelect = document.getElementById("currency-select");
@@ -60,6 +62,7 @@ const importStatusEl = document.getElementById("import-status");
 const filterMonthInput = document.getElementById("filter-month");
 const toggleAllMonthsBtn = document.getElementById("toggle-all-months");
 const filterCategorySelect = document.getElementById("filter-category");
+const filterPaymentSelect = document.getElementById("filter-payment");
 const filterSearchInput = document.getElementById("filter-search");
 
 const kpiTotalEl = document.getElementById("kpi-total");
@@ -172,6 +175,7 @@ function mapRowFromDb(row) {
     amount: Number(row.amount) || 0,
     date: String(row.expense_date || "").slice(0, 10),
     category: row.category || "Other",
+    payment: row.payment_method || "Other",
     notes: row.nots || "",
     created_at: row.created_at || "",
   };
@@ -182,6 +186,7 @@ function buildDbPayload(item) {
     title: item.title,
     amount: item.amount,
     category: item.category,
+    payment_method: item.payment || "Other",
     expense_date: item.date,
     nots: item.notes || "",
   };
@@ -252,6 +257,7 @@ function getSortedExpenses(list) {
 function getFilteredExpenses() {
   const selectedMonth = filterMonthInput.value;
   const selectedCategory = filterCategorySelect.value;
+  const selectedPayment = filterPaymentSelect.value;
   const query = filterSearchInput.value.trim().toLowerCase();
 
   return getSortedExpenses(
@@ -262,8 +268,11 @@ function getFilteredExpenses() {
       if (selectedCategory !== "all" && item.category !== selectedCategory) {
         return false;
       }
+      if (selectedPayment !== "all" && item.payment !== selectedPayment) {
+        return false;
+      }
       if (query) {
-        const haystack = `${item.title} ${item.category} ${item.notes || ""}`.toLowerCase();
+        const haystack = `${item.title} ${item.category} ${item.payment} ${item.notes || ""}`.toLowerCase();
         if (!haystack.includes(query)) return false;
       }
       return true;
@@ -287,6 +296,9 @@ function startEdit(expense) {
   dateInput.value = expense.date;
   categorySelect.value = VALID_CATEGORIES.includes(expense.category)
     ? expense.category
+    : "Other";
+  paymentSelect.value = VALID_PAYMENTS.includes(expense.payment)
+    ? expense.payment
     : "Other";
   notesInput.value = expense.notes || "";
 
@@ -488,6 +500,9 @@ function renderTable(filtered) {
     badge.textContent = expense.category;
     categoryTd.appendChild(badge);
 
+    const paymentTd = document.createElement("td");
+    paymentTd.textContent = expense.payment || "Other";
+
     const amountTd = document.createElement("td");
     amountTd.className = "num";
     amountTd.textContent = formatMoney(expense.amount);
@@ -508,7 +523,7 @@ function renderTable(filtered) {
     deleteBtn.addEventListener("click", () => deleteExpense(expense.id));
 
     actionsTd.append(editBtn, deleteBtn);
-    tr.append(dateTd, titleTd, categoryTd, amountTd, actionsTd);
+    tr.append(dateTd, titleTd, categoryTd, paymentTd, amountTd, actionsTd);
     tbodyEl.appendChild(tr);
   });
 }
@@ -530,6 +545,7 @@ function buildExportRows(records) {
     item.date,
     item.title,
     item.category,
+    item.payment || "Other",
     Number(item.amount.toFixed(2)),
     item.notes || "",
   ]);
@@ -563,8 +579,9 @@ function exportCsv() {
     row[0],
     row[1],
     row[2],
-    row[3].toFixed(2),
-    row[4],
+    row[3],
+    row[4].toFixed(2),
+    row[5],
   ]);
 
   const csvContent = [EXPORT_HEADERS, ...rows]
@@ -593,6 +610,7 @@ function exportExcel() {
     { wch: 13 },
     { wch: 28 },
     { wch: 20 },
+    { wch: 16 },
     { wch: 12 },
     { wch: 30 },
   ];
@@ -604,7 +622,7 @@ function exportExcel() {
 
 function downloadExcelTemplate() {
   if (typeof XLSX === "undefined") {
-    const sampleRow = [todayISO(), "Groceries", "Groceries", "450.00", "Weekly vegetables"];
+    const sampleRow = [todayISO(), "Groceries", "Groceries", "UPI", "450.00", "Weekly vegetables"];
     const csvContent = [EXPORT_HEADERS, sampleRow]
       .map((row) => row.map(escapeCsvCell).join(","))
       .join("\n");
@@ -624,6 +642,7 @@ function downloadExcelTemplate() {
     { wch: 14 },
     { wch: 28 },
     { wch: 20 },
+    { wch: 18 },
     { wch: 12 },
     { wch: 30 },
   ];
@@ -633,16 +652,19 @@ function downloadExcelTemplate() {
     ["How to Fill Your Expense Sheet"],
     ["1. Enter your expenses starting on row 2 of the 'Expenses' sheet."],
     ["2. Required columns: Date (YYYY-MM-DD or Excel date), Expense, Amount (> 0)."],
-    ["3. Optional columns: Category, Notes."],
+    ["3. Optional columns: Category, Payment Method, Notes."],
     ["4. Save the file and upload it using 'Upload Filled Excel'."],
     [],
     ["Example Rows (for reference only):"],
     EXPORT_HEADERS,
-    [today, "Monthly Groceries", "Groceries", 1250, "Supermarket"],
-    [today, "Metro Card Recharge", "Transport", 500, ""],
+    [today, "Monthly Groceries", "Groceries", "UPI", 1250, "Supermarket"],
+    [today, "Metro Card Recharge", "Transport", "Card", 500, ""],
     [],
-    ["Valid Categories"],
-    ...VALID_CATEGORIES.map((category) => [category]),
+    ["Valid Categories", "Valid Payment Methods"],
+    ...Array.from(
+      { length: Math.max(VALID_CATEGORIES.length, VALID_PAYMENTS.length) },
+      (_, idx) => [VALID_CATEGORIES[idx] || "", VALID_PAYMENTS[idx] || ""]
+    ),
   ];
 
   const guideSheet = XLSX.utils.aoa_to_sheet(guideRows);
@@ -650,6 +672,7 @@ function downloadExcelTemplate() {
     { wch: 22 },
     { wch: 26 },
     { wch: 20 },
+    { wch: 18 },
     { wch: 12 },
     { wch: 24 },
   ];
@@ -813,6 +836,9 @@ function findHeaderRow(rows) {
         ["expense", "title", "name", "item", "description", "expense name"].includes(h)
       ),
       category: normalized.findIndex((h) => h === "category"),
+      payment: normalized.findIndex((h) =>
+        ["payment method", "payment_method", "payment", "mode", "paid via"].includes(h)
+      ),
       amount: normalized.findIndex((h) => ["amount", "price", "cost", "total"].includes(h)),
       notes: normalized.findIndex((h) => ["notes", "note", "nots", "remarks"].includes(h)),
     };
@@ -838,6 +864,7 @@ function setMonthViewAfterImport(imported) {
     filterMonthInput.disabled = true;
   }
   filterCategorySelect.value = "all";
+  filterPaymentSelect.value = "all";
   filterSearchInput.value = "";
 }
 
@@ -888,10 +915,15 @@ async function importRows(rows) {
       VALID_CATEGORIES,
       "Other"
     );
+    const payment = matchOption(
+      colMap.payment !== -1 ? row[colMap.payment] : "",
+      VALID_PAYMENTS,
+      "Other"
+    );
     const notes =
       colMap.notes !== -1 ? String(row[colMap.notes] ?? "").trim().slice(0, 250) : "";
 
-    parsedRows.push({ title, amount, date, category, notes });
+    parsedRows.push({ title, amount, date, category, payment, notes });
   }
 
   if (parsedRows.length === 0) {
@@ -982,6 +1014,7 @@ form.addEventListener("submit", async (event) => {
   const amount = Number.parseFloat(amountInput.value);
   const date = dateInput.value;
   const category = categorySelect.value;
+  const payment = paymentSelect.value;
   const notes = notesInput.value.trim();
 
   if (!title || !date || !Number.isFinite(amount) || amount <= 0) {
@@ -994,7 +1027,7 @@ form.addEventListener("submit", async (event) => {
   setSyncStatus("loading", "Saving...");
 
   try {
-    const payload = buildDbPayload({ title, amount, date, category, notes });
+    const payload = buildDbPayload({ title, amount, date, category, payment, notes });
 
     if (editingId) {
       const { data, error } = await supabaseClient
@@ -1133,6 +1166,7 @@ toggleAllMonthsBtn.addEventListener("click", () => {
 });
 
 filterCategorySelect.addEventListener("change", render);
+filterPaymentSelect.addEventListener("change", render);
 filterSearchInput.addEventListener("input", render);
 exportExcelBtn.addEventListener("click", exportExcel);
 exportCsvBtn.addEventListener("click", exportCsv);
