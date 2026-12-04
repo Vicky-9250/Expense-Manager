@@ -10,8 +10,11 @@
   <div class="page">
     <header class="topbar">
       <div>
-        <h1>Expense Manager &amp; Analyzer</h1>
-        <p class="subtitle">Record your expenses and analyze monthly spending habits</p>
+        <div class="title-row">
+          <h1>Expense Manager &amp; Analyzer</h1>
+          <span id="sync-status" class="sync-pill loading">Connecting...</span>
+        </div>
+        <p class="subtitle">Record your expenses online and analyze monthly spending habits</p>
       </div>
       <div class="topbar-actions">
         <label class="inline-field">
@@ -23,52 +26,87 @@
             <option value="£">£ (GBP)</option>
           </select>
         </label>
+        <button type="button" id="refresh-btn" class="btn btn-secondary">Sync</button>
+        <button type="button" id="auth-toggle-btn" class="btn btn-secondary">Account</button>
         <button type="button" id="export-excel" class="btn btn-secondary">Export Excel</button>
         <button type="button" id="export-csv" class="btn btn-secondary">Export CSV</button>
       </div>
     </header>
 
+    <div id="db-alert" class="db-alert" role="alert" hidden></div>
+
+    <section id="auth-panel" class="card auth-panel" aria-labelledby="auth-heading" hidden>
+      <div class="card-header">
+        <div>
+          <h2 id="auth-heading">Supabase Account</h2>
+          <p id="auth-user-info" class="subtitle">Sign in if your table uses Row Level Security (RLS).</p>
+        </div>
+        <button type="button" id="auth-close-btn" class="btn-link">Close</button>
+      </div>
+
+      <form id="auth-form" class="auth-form">
+        <div class="field">
+          <label for="auth-email">Email</label>
+          <input id="auth-email" type="email" placeholder="you@example.com" required>
+        </div>
+        <div class="field">
+          <label for="auth-password">Password</label>
+          <input id="auth-password" type="password" placeholder="••••••••" minlength="6" required>
+        </div>
+        <div class="auth-buttons">
+          <button type="submit" id="sign-in-btn" class="btn btn-primary">Sign In</button>
+          <button type="button" id="sign-up-btn" class="btn btn-secondary">Create Account</button>
+        </div>
+      </form>
+
+      <div id="auth-signed-in" class="auth-signed-in" hidden>
+        <span id="signed-in-email" class="muted"></span>
+        <button type="button" id="sign-out-btn" class="btn btn-secondary">Sign Out</button>
+      </div>
+      <div id="auth-message" class="import-status" hidden></div>
+    </section>
+
     <main class="layout">
       <div class="sidebar-column">
         <!-- Custom Expense Form -->
         <section class="card form-card" aria-labelledby="form-heading">
-        <div class="card-header">
-          <h2 id="form-heading">Add New Expense</h2>
-          <button type="button" id="cancel-edit" class="btn-link" hidden>Cancel edit</button>
-        </div>
-
-        <form id="expense-form" class="expense-form" autocomplete="off">
-          <div class="field">
-            <label for="expense-title">Expense Name / What did you spend on?</label>
-            <input
-              id="expense-title"
-              type="text"
-              placeholder="e.g., Groceries, Electricity Bill, Metro Pass"
-              maxlength="120"
-              required
-            >
+          <div class="card-header">
+            <h2 id="form-heading">Add New Expense</h2>
+            <button type="button" id="cancel-edit" class="btn-link" hidden>Cancel edit</button>
           </div>
 
-          <div class="field-row">
+          <form id="expense-form" class="expense-form" autocomplete="off">
             <div class="field">
-              <label for="expense-amount">Amount</label>
+              <label for="expense-title">Expense Name / What did you spend on?</label>
               <input
-                id="expense-amount"
-                type="number"
-                step="0.01"
-                min="0.01"
-                placeholder="0.00"
+                id="expense-title"
+                type="text"
+                placeholder="e.g., Groceries, Electricity Bill, Metro Pass"
+                maxlength="120"
                 required
               >
             </div>
 
-            <div class="field">
-              <label for="expense-date">Date</label>
-              <input id="expense-date" type="date" required>
-            </div>
-          </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="expense-amount">Amount</label>
+                <input
+                  id="expense-amount"
+                  type="number"
+                  inputmode="decimal"
+                  step="0.01"
+                  min="0.01"
+                  placeholder="0.00"
+                  required
+                >
+              </div>
 
-          <div class="field-row">
+              <div class="field">
+                <label for="expense-date">Date</label>
+                <input id="expense-date" type="date" required>
+              </div>
+            </div>
+
             <div class="field">
               <label for="expense-category">Category</label>
               <select id="expense-category" required>
@@ -85,57 +123,45 @@
             </div>
 
             <div class="field">
-              <label for="expense-payment">Payment Method</label>
-              <select id="expense-payment" required>
-                <option value="UPI">UPI</option>
-                <option value="Cash">Cash</option>
-                <option value="Card">Card</option>
-                <option value="Bank Transfer">Bank Transfer</option>
-                <option value="Other">Other</option>
-              </select>
+              <label for="expense-notes">Notes (optional)</label>
+              <textarea
+                id="expense-notes"
+                rows="2"
+                maxlength="250"
+                placeholder="Add any extra details..."
+              ></textarea>
             </div>
+
+            <button type="submit" id="submit-btn" class="btn btn-primary btn-full">
+              Save Expense
+            </button>
+          </form>
+        </section>
+
+        <!-- Bulk Excel Import -->
+        <section class="card bulk-card" aria-labelledby="bulk-heading">
+          <h2 id="bulk-heading" class="section-title">Bulk Upload via Excel</h2>
+          <p class="bulk-help">
+            Have 10–20+ entries? Download the Excel format, fill in your rows, and upload it to save everything online at once.
+          </p>
+
+          <div class="bulk-actions">
+            <button type="button" id="download-template" class="btn btn-secondary btn-full">
+              Download Excel Format (.xlsx)
+            </button>
+            <button type="button" id="upload-excel-btn" class="btn btn-primary btn-full">
+              Upload Filled Excel (.xlsx / .csv)
+            </button>
+            <input
+              id="excel-file-input"
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              hidden
+            >
           </div>
 
-          <div class="field">
-            <label for="expense-notes">Notes (optional)</label>
-            <textarea
-              id="expense-notes"
-              rows="2"
-              maxlength="250"
-              placeholder="Add any extra details..."
-            ></textarea>
-          </div>
-
-          <button type="submit" id="submit-btn" class="btn btn-primary btn-full">
-            Save Expense
-          </button>
-        </form>
-      </section>
-
-      <!-- Bulk Excel Import -->
-      <section class="card bulk-card" aria-labelledby="bulk-heading">
-        <h2 id="bulk-heading" class="section-title">Bulk Upload via Excel</h2>
-        <p class="bulk-help">
-          Have 10–20+ entries? Download the Excel format, fill in your rows, and upload it to update everything at once.
-        </p>
-
-        <div class="bulk-actions">
-          <button type="button" id="download-template" class="btn btn-secondary btn-full">
-            Download Excel Format (.xlsx)
-          </button>
-          <button type="button" id="upload-excel-btn" class="btn btn-primary btn-full">
-            Upload Filled Excel (.xlsx / .csv)
-          </button>
-          <input
-            id="excel-file-input"
-            type="file"
-            accept=".xlsx,.xls,.csv"
-            hidden
-          >
-        </div>
-
-        <div id="import-status" class="import-status" role="status" aria-live="polite" hidden></div>
-      </section>
+          <div id="import-status" class="import-status" role="status" aria-live="polite" hidden></div>
+        </section>
       </div>
 
       <!-- Analytics & Monthly Breakdown -->
@@ -186,7 +212,7 @@
           <article class="card kpi-card">
             <span class="kpi-label">Average Expense</span>
             <strong id="kpi-average" class="kpi-value">₹0.00</strong>
-            <span class="kpi-sub">Per transaction</span>
+            <span id="kpi-sub-avg" class="kpi-sub">Per transaction</span>
           </article>
           <article class="card kpi-card">
             <span class="kpi-label">Top Category</span>
@@ -222,7 +248,6 @@
                   <th>Date</th>
                   <th>Expense</th>
                   <th>Category</th>
-                  <th>Payment</th>
                   <th class="num">Amount</th>
                   <th class="actions-col">Actions</th>
                 </tr>
@@ -238,6 +263,7 @@
     </main>
   </div>
 
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script src="app.js"></script>
 </body>
